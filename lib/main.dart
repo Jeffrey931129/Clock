@@ -559,27 +559,30 @@ class SettingsPage extends StatelessWidget {
               Text('Microphone', style: text.titleSmall),
               const SizedBox(height: 8),
               Card(
-                child: ListTile(
-                  leading: Icon(
-                    micStatus == _micOff ? Icons.mic_off : Icons.mic,
-                  ),
-                  title: const Text('Stream to computer'),
-                  subtitle: Text(_micStatusLabel(micStatus, micAddress)),
-                  trailing: Switch(
-                    value: micStatus != _micOff,
-                    onChanged: (v) => _toggleMic(context, v),
-                  ),
-                  onTap: () => _toggleMic(context, micStatus == _micOff),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.computer),
-                  title: const Text('Computer address'),
-                  subtitle: Text(micAddress.isEmpty ? 'Not set' : micAddress),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _changeAddress(context),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        micStatus == _micOff ? Icons.mic_off : Icons.mic,
+                      ),
+                      title: const Text('Stream to computer'),
+                      subtitle: Text(_micStatusLabel(micStatus, micAddress)),
+                      trailing: Switch(
+                        value: micStatus != _micOff,
+                        onChanged: (v) => _toggleMic(context, v),
+                      ),
+                      onTap: () => _toggleMic(context, micStatus == _micOff),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.computer),
+                      title: const Text('Computer address'),
+                      subtitle: Text(
+                        micAddress.isEmpty ? 'Not set' : micAddress,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _changeAddress(context),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 32),
