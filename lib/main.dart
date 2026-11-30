@@ -187,8 +187,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _scheduleTick() {
     final remainder = DateTime.now().millisecondsSinceEpoch % 1000;
-    final wait = remainder < 500 ? 500 - remainder : 1000 - remainder;
-    _tickTimer = Timer(Duration(milliseconds: wait), () {
+    _tickTimer = Timer(Duration(milliseconds: 1000 - remainder), () {
       if (!mounted) return;
       setState(() => _now = DateTime.now());
       _scheduleTick();
