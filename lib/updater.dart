@@ -30,7 +30,6 @@ class UpdateCheck {
 
 Future<UpdateCheck> checkForUpdate() async {
   final current = (await PackageInfo.fromPlatform()).version;
-  if (!Platform.isAndroid) return UpdateCheck(current, null);
   final res = await http
       .get(
         Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
