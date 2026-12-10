@@ -2,34 +2,72 @@ import argparse
 import socket
 import threading
 
+import numpy as np
 import sounddevice as sd
 
 SAMPLE_RATE = 48000
 BYTES_PER_FRAME = 2
-MAX_BUFFER = SAMPLE_RATE * BYTES_PER_FRAME * 200 // 1000
-KEEP_BUFFER = SAMPLE_RATE * BYTES_PER_FRAME * 60 // 1000
+MIN_TARGET = SAMPLE_RATE * 60 // 1000
+MAX_TARGET = SAMPLE_RATE * 300 // 1000
+TARGET_STEP = SAMPLE_RATE * 20 // 1000
+SHRINK_STEP = SAMPLE_RATE * 10 // 1000
+SHRINK_AFTER = SAMPLE_RATE * 10
+MAX_FRAMES = SAMPLE_RATE * 600 // 1000
 
 
 class AudioBuffer:
     def __init__(self):
-        self.data = bytearray()
+        self.data = np.zeros(0, dtype=np.int16)
         self.lock = threading.Lock()
+        self.buffering = True
+        self.target = MIN_TARGET
+        self.stable = 0
 
     def push(self, chunk):
+        samples = np.frombuffer(chunk, dtype="<i2")
         with self.lock:
-            self.data.extend(chunk)
-            if len(self.data) > MAX_BUFFER:
-                del self.data[: len(self.data) - KEEP_BUFFER]
+            self.data = np.concatenate((self.data, samples))
+            if len(self.data) > MAX_FRAMES:
+                self.data = self.data[-self.target :]
 
-    def pull(self, size):
+    def pull(self, frames):
         with self.lock:
-            out = bytes(self.data[:size])
-            del self.data[:size]
-        return out + bytes(size - len(out))
+            available = len(self.data)
+            if self.buffering:
+                if available < self.target:
+                    return np.zeros(frames, dtype=np.int16)
+                self.buffering = False
+            if available < frames:
+                out = np.zeros(frames, dtype=np.int16)
+                fade = np.linspace(1.0, 0.0, available)
+                out[:available] = (self.data * fade).astype(np.int16)
+                self.data = self.data[:0]
+                self.buffering = True
+                self.target = min(MAX_TARGET, self.target + TARGET_STEP)
+                self.stable = 0
+                return out
+            self.stable += frames
+            if self.stable >= SHRINK_AFTER:
+                self.stable = 0
+                self.target = max(MIN_TARGET, self.target - SHRINK_STEP)
+            take = frames
+            if available > self.target + MIN_TARGET:
+                take = min(available, frames + max(1, frames // 100))
+            elif available < self.target // 2:
+                take = frames - max(1, frames // 100)
+            chunk = self.data[:take].copy()
+            self.data = self.data[take:]
+        if take == frames:
+            return chunk
+        positions = np.linspace(0, take - 1, frames)
+        return np.interp(positions, np.arange(take), chunk).astype(np.int16)
 
     def clear(self):
         with self.lock:
-            self.data.clear()
+            self.data = self.data[:0]
+            self.buffering = True
+            self.target = MIN_TARGET
+            self.stable = 0
 
 
 def find_device(name):
@@ -55,15 +93,8 @@ def open_stream(buffer, device_name):
     channels = min(2, sd.query_devices(index)["max_output_channels"])
 
     def callback(outdata, frames, time, status):
-        mono = buffer.pull(frames * BYTES_PER_FRAME)
-        if channels == 1:
-            outdata[:] = mono
-            return
-        stereo = bytearray(frames * BYTES_PER_FRAME * channels)
-        for c in range(channels):
-            stereo[c * 2 :: channels * 2] = mono[0::2]
-            stereo[c * 2 + 1 :: channels * 2] = mono[1::2]
-        outdata[:] = stereo
+        mono = buffer.pull(frames)
+        outdata[:] = np.repeat(mono, channels).tobytes()
 
     extra = sd.WasapiSettings(auto_convert=True) if "WASAPI" in api else None
     stream = sd.RawOutputStream(

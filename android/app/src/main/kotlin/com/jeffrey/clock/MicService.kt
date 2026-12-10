@@ -12,10 +12,12 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -76,6 +78,10 @@ class MicService : Service() {
 
     private var worker: Thread? = null
 
+    private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,6 +97,7 @@ class MicService : Service() {
             return START_NOT_STICKY
         }
         startInForeground(host, port)
+        acquireLocks()
         stopWorker()
         val id = session
         publish(STATUS_CONNECTING)
@@ -105,8 +112,41 @@ class MicService : Service() {
 
     override fun onDestroy() {
         stopWorker()
+        releaseLocks()
         publish(STATUS_OFF)
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        if (wakeLock != null) return
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        if (wifi != null) {
+            val modes = mutableListOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                modes.add(WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+            }
+            for (mode in modes) {
+                val lock = wifi.createWifiLock(mode, "clock:mic$mode")
+                lock.setReferenceCounted(false)
+                lock.acquire()
+                wifiLocks.add(lock)
+            }
+        }
+        val power = getSystemService(PowerManager::class.java)
+        wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "clock:mic")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseLocks() {
+        for (lock in wifiLocks) {
+            if (lock.isHeld) lock.release()
+        }
+        wifiLocks.clear()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun stopWorker() {
@@ -191,7 +231,7 @@ class MicService : Service() {
                 s.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT)
                 val output = s.getOutputStream()
                 record = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
